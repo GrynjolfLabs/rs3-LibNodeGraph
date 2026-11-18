@@ -1,4 +1,4 @@
--- Public entry point for LibNodeGraph. Consumers require this file (see CONTEXT.md
+-- Public entry point for LibNodeGraph. Consumers require this file (see GLOSSARY.md
 -- for the domain glossary and docs/adr/ for the design rationale behind each choice
 -- below) rather than reaching into the individual modules directly.
 

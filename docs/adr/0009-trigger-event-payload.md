@@ -1,6 +1,6 @@
 # Trigger event payload injection
 
-A Trigger is "entered from outside the Graph when a matching event occurs" (CONTEXT.md),
+A Trigger is "entered from outside the Graph when a matching event occurs" (GLOSSARY.md),
 but until now the engine gave it no channel to receive the event's data. `Graph:Fire`
 took only a node id, and the `run(ctx)` surface (ADR-0003) was `In` / `Out` / `Fire` —
 all of which move data *within* the Graph. A chat Trigger fired on an incoming message
