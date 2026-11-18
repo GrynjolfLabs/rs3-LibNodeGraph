@@ -47,7 +47,7 @@ $ErrorActionPreference = 'Stop'
 $pluginDir = $PSScriptRoot
 $rs3Root = Split-Path -Parent $pluginDir
 $pluginName = 'LibNodeGraph'
-$pruneSegments = @('tests', 'docs', '.git', '.vscode', 'staging', 'scripts')
+$pruneSegments = @('tests', 'docs', '.git', '.vscode', 'staging', 'scripts', '.worktrees', '.scratch')
 $minifyPlugins = @('LibNodeGraph')
 
 function Test-Pruned {

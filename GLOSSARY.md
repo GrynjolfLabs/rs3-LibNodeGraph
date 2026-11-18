@@ -54,10 +54,15 @@ _Avoid_: Value pin, parameter, argument, field
 **Type Tag**:
 An opaque string naming a Data Pin's type (e.g. "bool", "coord"). Two Data Pins may connect
 when their tags are equal, or when a concrete output feeds an input tagged "any". An output
-tagged "any" connects only to an input tagged "any". The engine never interprets a tag's
+tagged "any" connects only to an input tagged "any", unless that pin belongs to a type group
+that has adopted a concrete tag. The engine never interprets a tag's
 meaning and never checks runtime values against it — tags govern connect-time legality and UI
 presentation only.
 _Avoid_: Data type, value type, class
+
+**Type group**:
+A name, `typeGroup`, shared by Data Pins tagged "any" on one Node. Those pins are one concrete Type Tag once a Connection has chosen it, and a pin with no type group stays "any".
+_Avoid_: Group (a Watchdog folder of alerts), Mode, wildcard
 
 **Connection**:
 A directed link from an output Pin to an input Pin. Execution Pins connect only to Execution
