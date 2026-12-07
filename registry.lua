@@ -32,9 +32,14 @@
 ---@field preload? fun(node: table)   # optional resource-preload hook (see Watchdog runtime)
 ---@field hidden? boolean             # when true, excluded from palette/category iteration (GetNodeTypesByCategory)
 
+--- false refuses. Any other return, including nil, succeeds.
+--- The function reads its own migrations integer. This registry does not.
+---@alias LibNodeGraph.MigrateFn fun(data: LibNodeGraph.SerializedGraph, layout: table|nil, context: table|nil): boolean|nil
+
 ---@class LibNodeGraph.Registry
 ---@field nodeTypes table<string, table>  # registered Node Types, keyed by their string key
 ---@field dataTypes table<string, table>  # optional Data Pin Type Tag metadata, keyed by tag
+---@field migrateFns LibNodeGraph.MigrateFn[]  # registration order is run order
 local Registry = {}
 Registry.__index = Registry
 
@@ -79,6 +84,8 @@ function Registry.new()
     local self = setmetatable({
         nodeTypes = {},
         dataTypes = {},
+        -- Array, not a map, so a later RegisterMigrate appends.
+        migrateFns = {},
     }, Registry)
     -- Register the placeholder type up front so any Registry can resolve `__unknown__`
     -- during a lenient Deserialize without the consumer opting in. Inserted directly
@@ -218,6 +225,26 @@ function Registry:GetDataType(tag)
         return nil
     end
     return self.dataTypes[tag]
+end
+
+---@param fn LibNodeGraph.MigrateFn
+function Registry:RegisterMigrate(fn)
+    self.migrateFns[#self.migrateFns + 1] = fn
+end
+
+---Runs registered functions in order on the saved table. Does not build a Graph.
+---false stops the walk and leaves earlier edits in place. The caller discards that table.
+---@param data LibNodeGraph.SerializedGraph
+---@param layout table|nil
+---@param context table|nil
+---@return boolean
+function Registry:Migrate(data, layout, context)
+    for _, fn in ipairs(self.migrateFns) do
+        if fn(data, layout, context) == false then
+            return false
+        end
+    end
+    return true
 end
 
 return Registry

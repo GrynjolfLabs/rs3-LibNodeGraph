@@ -34,13 +34,28 @@ end
 ---@field toPin string
 
 ---@class LibNodeGraph.SerializedGraph
----@field version integer                 # schema version, for future migrations
+---@field version integer                 # table shape. Cursors live in migrations.
+---@field migrations table<string, integer>|nil  # per-plugin cursors
 ---@field nodes LibNodeGraph.SerializedNode[]
 ---@field connections LibNodeGraph.SerializedConnection[]
 
 local Serialize = {}
 
 local CURRENT_VERSION = 1
+
+-- New map, same values, so the caller's table and the live graph do not alias.
+---@param source table<string, integer>|nil
+---@return table<string, integer>|nil
+local function copyMigrations(source)
+    if type(source) ~= "table" then
+        return nil
+    end
+    local migrations = {}
+    for key, level in pairs(source) do
+        migrations[key] = level
+    end
+    return migrations
+end
 
 ---@param graph LibNodeGraph.Graph
 ---@return LibNodeGraph.SerializedGraph
@@ -105,11 +120,16 @@ function Serialize.Serialize(graph)
         return a.fromPin < b.fromPin
     end)
 
-    return {
+    local result = {
         version = CURRENT_VERSION,
         nodes = nodes,
         connections = connections,
     }
+    local migrations = copyMigrations(graph.migrations)
+    if migrations ~= nil then
+        result.migrations = migrations
+    end
+    return result
 end
 
 ---How a Deserialize handles a node whose `type` is not registered:
@@ -124,11 +144,13 @@ end
 
 ---@class LibNodeGraph.DeserializeOpts
 ---@field onUnknown? LibNodeGraph.OnUnknown  # default "error"
+---@field layout? table                      # consumer positions; passed through, not read
+---@field context? table                     # caller data; passed through, not read
 
 ---@param data LibNodeGraph.SerializedGraph
 ---@param registry LibNodeGraph.Registry
 ---@param opts LibNodeGraph.DeserializeOpts|nil
----@return LibNodeGraph.Graph
+---@return LibNodeGraph.Graph|nil
 function Serialize.Deserialize(data, registry, opts)
     assert(type(data) == "table", "Deserialize requires a table")
     opts = opts or {}
@@ -137,7 +159,16 @@ function Serialize.Deserialize(data, registry, opts)
         "Deserialize opts.onUnknown must be 'error', 'placeholder', or 'skip'")
     local lenient = onUnknown ~= "error"
 
+    -- AddNode drops a Control whose Pin is gone, so this has to run first.
+    if registry:Migrate(data, opts.layout, opts.context) == false then
+        return nil
+    end
+
     local graph = Graph.new(registry)
+    local migrations = copyMigrations(data.migrations)
+    if migrations ~= nil then
+        graph.migrations = migrations
+    end
     local maxId = 0
 
     for _, nodeData in ipairs(data.nodes or {}) do

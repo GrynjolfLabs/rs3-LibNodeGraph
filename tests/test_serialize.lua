@@ -472,4 +472,474 @@ function TestSerialize:testDeserializeLoadsGraphWithNoNameField()
     luaunit.assertEquals(Serialize.Serialize(graph), data)
 end
 
+--- Registered migrate functions (issue #7) ----------------------------------------
+
+-- Plugin-side cursor. The library does not read the integer.
+local function registerCursor(registry, key, current, steps)
+    registry:RegisterMigrate(function(data, layout, context)
+        local saved = 0
+        if type(data.migrations) == "table" and data.migrations[key] ~= nil then
+            saved = data.migrations[key]
+        end
+        if saved > current then
+            return false
+        end
+        if saved < current then
+            if type(data.migrations) ~= "table" then
+                data.migrations = {}
+            end
+            for n = saved + 1, current do
+                local step = steps and steps[n]
+                if step ~= nil then
+                    step(data, layout, context)
+                end
+            end
+            data.migrations[key] = current
+        end
+        return true
+    end)
+end
+
+function TestSerialize:testMissingMigrationsTableIsLevelZero()
+    registerCursor(self.registry, "ExamplePlugin", 2, nil)
+    local data = {
+        version = 1,
+        nodes = {},
+        connections = {},
+    }
+
+    local accepted = self.registry:Migrate(data, nil, nil)
+
+    luaunit.assertEquals(accepted, true)
+    luaunit.assertEquals(data.migrations.ExamplePlugin, 2)
+    luaunit.assertEquals(data.version, 1)
+end
+
+function TestSerialize:testSavedLevelEqualToCurrentLeavesTheGraphUnchanged()
+    registerCursor(self.registry, "ExamplePlugin", 2, {
+        [2] = function(data)
+            data.nodes[1].controls.a = 99
+        end,
+    })
+    local data = {
+        version = 1,
+        migrations = { ExamplePlugin = 2 },
+        nodes = { { id = 1, type = "fixture.add", controls = { a = 1, b = 2 } } },
+        connections = {},
+    }
+
+    local accepted = self.registry:Migrate(data, nil, nil)
+
+    luaunit.assertEquals(accepted, true)
+    luaunit.assertEquals(data.migrations.ExamplePlugin, 2)
+    luaunit.assertEquals(data.nodes[1].controls.a, 1)
+    luaunit.assertEquals(data.nodes[1].controls.b, 2)
+end
+
+function TestSerialize:testSavedLevelBelowCurrentEndsAtCurrent()
+    registerCursor(self.registry, "ExamplePlugin", 3, {
+        [2] = function(data)
+            data.nodes[1].controls.a = 2
+        end,
+        [3] = function(data)
+            data.nodes[1].controls.b = 3
+        end,
+    })
+    local data = {
+        version = 1,
+        migrations = { ExamplePlugin = 1 },
+        nodes = { { id = 1, type = "fixture.add", controls = { a = 0, b = 0 } } },
+        connections = {},
+    }
+
+    local accepted = self.registry:Migrate(data, nil, nil)
+
+    luaunit.assertEquals(accepted, true)
+    luaunit.assertEquals(data.migrations.ExamplePlugin, 3)
+    luaunit.assertEquals(data.nodes[1].controls.a, 2)
+    luaunit.assertEquals(data.nodes[1].controls.b, 3)
+end
+
+function TestSerialize:testGapNumberIsSkippedAndLevelBecomesCurrent()
+    registerCursor(self.registry, "ExamplePlugin", 3, {
+        [1] = function(data)
+            data.nodes[1].name = "one"
+        end,
+        [3] = function(data)
+            data.nodes[1].name = data.nodes[1].name .. "-three"
+        end,
+    })
+    local data = {
+        version = 1,
+        nodes = { { id = 1, type = "fixture.add", controls = { a = 0, b = 0 } } },
+        connections = {},
+    }
+
+    local accepted = self.registry:Migrate(data, nil, nil)
+
+    luaunit.assertEquals(accepted, true)
+    luaunit.assertEquals(data.migrations.ExamplePlugin, 3)
+    luaunit.assertEquals(data.nodes[1].name, "one-three")
+    luaunit.assertEquals(data.nodes[1].controls.a, 0)
+end
+
+function TestSerialize:testMissingPluginKeyIsLevelZero()
+    registerCursor(self.registry, "ExamplePlugin", 1, {
+        [1] = function(data)
+            data.nodes[1].controls.a = 4
+        end,
+    })
+    local data = {
+        version = 1,
+        migrations = { OtherPlugin = 9 },
+        nodes = { { id = 1, type = "fixture.add", controls = { a = 0, b = 0 } } },
+        connections = {},
+    }
+
+    local accepted = self.registry:Migrate(data, nil, nil)
+
+    luaunit.assertEquals(accepted, true)
+    luaunit.assertEquals(data.migrations.ExamplePlugin, 1)
+    luaunit.assertEquals(data.migrations.OtherPlugin, 9)
+    luaunit.assertEquals(data.nodes[1].controls.a, 4)
+end
+
+function TestSerialize:testLowerLevelWithNoGraphChangeStillWritesCurrent()
+    registerCursor(self.registry, "ExamplePlugin", 2, nil)
+    local data = {
+        version = 1,
+        migrations = { ExamplePlugin = 0 },
+        nodes = { { id = 1, type = "fixture.trigger", controls = {} } },
+        connections = {},
+    }
+
+    local accepted = self.registry:Migrate(data, nil, nil)
+
+    luaunit.assertEquals(accepted, true)
+    luaunit.assertEquals(data.migrations.ExamplePlugin, 2)
+    luaunit.assertEquals(data.nodes[1].type, "fixture.trigger")
+    luaunit.assertEquals(data.nodes[1].controls, {})
+end
+
+function TestSerialize:testMigrateSeesAControlWhosePinIsGone()
+    -- fixture.add's Pins are a and b. AddNode keeps a Control only when its name
+    -- is a current data input, so `retired` is already gone once a Node exists.
+    self.registry:RegisterMigrate(function(data)
+        local controls = data.nodes[1].controls
+        if controls.retired ~= nil then
+            controls.a = controls.retired
+        end
+        return true
+    end)
+    local data = {
+        version = 1,
+        nodes = { { id = 1, type = "fixture.add", controls = { a = 1, retired = 99 } } },
+        connections = {},
+    }
+
+    local graph = Serialize.Deserialize(data, self.registry)
+
+    luaunit.assertEquals(graph:GetControl(1, "a"), 99)
+end
+
+function TestSerialize:testSavedLevelAboveCurrentBuildsNoGraph()
+    registerCursor(self.registry, "ExamplePlugin", 2, {
+        [2] = function(data)
+            data.nodes[1].controls.a = 99
+        end,
+    })
+    local data = {
+        version = 1,
+        migrations = { ExamplePlugin = 5 },
+        nodes = { { id = 1, type = "fixture.add", controls = { a = 1, b = 2 } } },
+        connections = {},
+    }
+
+    local graph = Serialize.Deserialize(data, self.registry)
+
+    luaunit.assertIsNil(graph)
+    luaunit.assertEquals(data.migrations.ExamplePlugin, 5)
+    luaunit.assertEquals(data.nodes[1].controls.a, 1)
+end
+
+function TestSerialize:testRefusalKeepsAnEarlierFunctionsEdit()
+    self.registry:RegisterMigrate(function(data)
+        data.migrations = { PluginA = 1 }
+        data.nodes[1].controls.a = 8
+        return true
+    end)
+    self.registry:RegisterMigrate(function()
+        return false
+    end)
+    self.registry:RegisterMigrate(function(data)
+        data.nodes[1].controls.b = 7
+        data.migrations.PluginB = 1
+        return true
+    end)
+    local data = {
+        version = 1,
+        nodes = { { id = 1, type = "fixture.add", controls = { a = 1, b = 2 } } },
+        connections = {},
+    }
+
+    local graph = Serialize.Deserialize(data, self.registry)
+
+    luaunit.assertIsNil(graph)
+    luaunit.assertEquals(data.migrations.PluginA, 1)
+    luaunit.assertIsNil(data.migrations.PluginB)
+    luaunit.assertEquals(data.nodes[1].controls.a, 8)
+    luaunit.assertEquals(data.nodes[1].controls.b, 2)
+end
+
+function TestSerialize:testLayoutIsPassedThroughAndReturned()
+    local layout = { [1] = { x = 0, y = 0 } }
+    self.registry:RegisterMigrate(function(data, gotLayout)
+        gotLayout[1].x = 40
+        gotLayout.seen = true
+        data.migrations = { ExamplePlugin = 1 }
+        return true
+    end)
+    local data = {
+        version = 1,
+        nodes = { { id = 1, type = "fixture.trigger", controls = {} } },
+        connections = {},
+    }
+
+    local graph = Serialize.Deserialize(data, self.registry, { layout = layout })
+
+    luaunit.assertNotIsNil(graph)
+    luaunit.assertEquals(layout[1].x, 40)
+    luaunit.assertEquals(layout.seen, true)
+    luaunit.assertEquals(data.migrations.ExamplePlugin, 1)
+end
+
+function TestSerialize:testOmittedLayoutArrivesEmpty()
+    self.registry:RegisterMigrate(function(data, gotLayout)
+        if gotLayout == nil then
+            data.migrations = { ExamplePlugin = 1 }
+        else
+            data.migrations = { ExamplePlugin = 2 }
+        end
+        return true
+    end)
+    local data = {
+        version = 1,
+        nodes = {},
+        connections = {},
+    }
+
+    local graph = Serialize.Deserialize(data, self.registry)
+
+    luaunit.assertNotIsNil(graph)
+    luaunit.assertEquals(data.migrations.ExamplePlugin, 1)
+end
+
+function TestSerialize:testContextIsPassedThroughUnread()
+    local context = { preset = "alpha", extra = 3 }
+    self.registry:RegisterMigrate(function(data, _, gotContext)
+        data.nodes[1].name = gotContext.preset
+        data.migrations = { ExamplePlugin = gotContext.extra }
+        return true
+    end)
+    local data = {
+        version = 1,
+        nodes = { { id = 1, type = "fixture.trigger", controls = {} } },
+        connections = {},
+    }
+
+    local graph = Serialize.Deserialize(data, self.registry, { context = context })
+
+    luaunit.assertEquals(graph.nodes[1].name, "alpha")
+    luaunit.assertEquals(data.migrations.ExamplePlugin, 3)
+    luaunit.assertEquals(context.preset, "alpha")
+    luaunit.assertEquals(context.extra, 3)
+end
+
+function TestSerialize:testSerializeCopiesMigrations()
+    registerCursor(self.registry, "ExamplePlugin", 2, nil)
+    local data = {
+        version = 1,
+        nodes = { { id = 1, type = "fixture.trigger", controls = {} } },
+        connections = {},
+    }
+
+    local graph = Serialize.Deserialize(data, self.registry)
+    local out = Serialize.Serialize(graph)
+
+    luaunit.assertEquals(out.migrations.ExamplePlugin, 2)
+    luaunit.assertEquals(out.version, 1)
+    out.migrations.Other = 1
+    luaunit.assertIsNil(data.migrations.Other)
+    luaunit.assertEquals(data.migrations.ExamplePlugin, 2)
+end
+
+function TestSerialize:testLenientSerializeKeepsMigrations()
+    registerCursor(self.registry, "ExamplePlugin", 2, nil)
+    local data = {
+        version = 1,
+        migrations = { ExamplePlugin = 2 },
+        nodes = { { id = 1, type = "fixture.ghost", controls = { foo = "bar" } } },
+        connections = {},
+    }
+
+    local graph = Serialize.Deserialize(data, self.registry, { onUnknown = "placeholder" })
+    local out = Serialize.Serialize(graph)
+
+    luaunit.assertEquals(graph.nodes[1].typeKey, "__unknown__")
+    luaunit.assertEquals(out.migrations.ExamplePlugin, 2)
+    luaunit.assertEquals(out.nodes[1].type, "fixture.ghost")
+    luaunit.assertEquals(out.nodes[1].controls.foo, "bar")
+    luaunit.assertEquals(out.version, 1)
+end
+
+function TestSerialize:testVersionIntegerIsUnchangedByTheWalkAndRoundTrips()
+    registerCursor(self.registry, "ExamplePlugin", 1, nil)
+    local data = {
+        version = 4,
+        nodes = { { id = 1, type = "fixture.trigger", controls = {} } },
+        connections = {},
+    }
+
+    local accepted = self.registry:Migrate(data, nil, nil)
+    luaunit.assertEquals(accepted, true)
+    luaunit.assertEquals(data.version, 4)
+    luaunit.assertEquals(data.migrations.ExamplePlugin, 1)
+
+    local graph = Serialize.Deserialize(data, self.registry)
+    luaunit.assertNotIsNil(graph)
+    luaunit.assertEquals(data.version, 4)
+
+    local out = Serialize.Serialize(graph)
+    luaunit.assertEquals(out.version, 1)
+    luaunit.assertEquals(out.migrations.ExamplePlugin, 1)
+
+    local again = Serialize.Deserialize(out, buildRegistry())
+    luaunit.assertEquals(Serialize.Serialize(again).version, 1)
+end
+
+function TestSerialize:testTwoPluginsKeepSeparateKeysInRegistrationOrder()
+    registerCursor(self.registry, "PluginA", 1, {
+        [1] = function(data)
+            data.nodes[1].controls.a = 1
+        end,
+    })
+    registerCursor(self.registry, "PluginB", 1, {
+        [1] = function(data)
+            data.nodes[1].controls.b = data.nodes[1].controls.a
+        end,
+    })
+    local data = {
+        version = 1,
+        nodes = { { id = 1, type = "fixture.add", controls = { a = 0, b = 0 } } },
+        connections = {},
+    }
+
+    local graph = Serialize.Deserialize(data, self.registry)
+    local out = Serialize.Serialize(graph)
+
+    luaunit.assertEquals(graph:GetControl(1, "a"), 1)
+    luaunit.assertEquals(graph:GetControl(1, "b"), 1)
+    luaunit.assertEquals(out.migrations.PluginA, 1)
+    luaunit.assertEquals(out.migrations.PluginB, 1)
+end
+
+function TestSerialize:testNilReturnIsSuccess()
+    self.registry:RegisterMigrate(function()
+        return nil
+    end)
+    local data = {
+        version = 1,
+        nodes = { { id = 1, type = "fixture.trigger", controls = {} } },
+        connections = {},
+    }
+
+    luaunit.assertEquals(self.registry:Migrate(data, nil, nil), true)
+
+    local graph = Serialize.Deserialize(data, self.registry)
+    luaunit.assertNotIsNil(graph)
+end
+
+function TestSerialize:testSerializeOmitsMigrationsWhenAbsent()
+    self.graph:AddNode("fixture.trigger")
+    local data = Serialize.Serialize(self.graph)
+    luaunit.assertIsNil(data.migrations)
+    luaunit.assertEquals(data.version, 1)
+    luaunit.assertEquals(#data.nodes, 1)
+    luaunit.assertEquals(#data.connections, 0)
+end
+
+function TestSerialize:testMigrateWalkDoesNotBuildALiveGraph()
+    registerCursor(self.registry, "ExamplePlugin", 1, {
+        [1] = function(data)
+            data.nodes[1].controls.a = 5
+        end,
+    })
+    local data = {
+        version = 1,
+        nodes = { { id = 1, type = "fixture.add", controls = { a = 1, b = 2 } } },
+        connections = {},
+    }
+
+    local accepted = self.registry:Migrate(data, nil, nil)
+
+    luaunit.assertEquals(accepted, true)
+    luaunit.assertEquals(data.nodes[1].type, "fixture.add")
+    luaunit.assertIsNil(data.nodes[1].typeKey)
+    luaunit.assertEquals(data.nodes[1].controls.a, 5)
+    luaunit.assertEquals(data.nodes[1].controls.b, 2)
+    luaunit.assertEquals(data.migrations.ExamplePlugin, 1)
+end
+
+function TestSerialize:testMigrateErrorPropagates()
+    self.registry:RegisterMigrate(function()
+        error("migrate blew up")
+    end)
+    local data = {
+        version = 1,
+        nodes = {},
+        connections = {},
+    }
+    luaunit.assertErrorMsgContains("migrate blew up", function()
+        Serialize.Deserialize(data, self.registry)
+    end)
+end
+
+function TestSerialize:testOmittedContextArrivesEmpty()
+    self.registry:RegisterMigrate(function(data, _, gotContext)
+        if gotContext == nil then
+            data.migrations = { ExamplePlugin = 1 }
+        else
+            data.migrations = { ExamplePlugin = 2 }
+        end
+        return true
+    end)
+    local data = {
+        version = 1,
+        nodes = {},
+        connections = {},
+    }
+
+    local graph = Serialize.Deserialize(data, self.registry)
+
+    luaunit.assertNotIsNil(graph)
+    luaunit.assertEquals(data.migrations.ExamplePlugin, 1)
+end
+
+function TestSerialize:testImportJsonForwardsLayout()
+    local layout = { [1] = { x = 0, y = 0 } }
+    self.registry:RegisterMigrate(function(data, gotLayout)
+        gotLayout[1].x = 12
+        data.migrations = { ExamplePlugin = 1 }
+        return true
+    end)
+    local text = '{"version":1,"nodes":[{"id":1,"type":"fixture.trigger","controls":{}}],"connections":[]}'
+
+    local graph = Serialize.ImportJSON(text, self.registry, nil, { layout = layout })
+    local out = Serialize.Serialize(graph)
+
+    luaunit.assertEquals(layout[1].x, 12)
+    luaunit.assertEquals(out.migrations.ExamplePlugin, 1)
+    luaunit.assertEquals(out.nodes[1].type, "fixture.trigger")
+end
+
 return TestSerialize
