@@ -43,6 +43,21 @@ local Serialize = {}
 
 local CURRENT_VERSION = 1
 
+-- A new map with the same values, so the caller's table and the live graph do not share it.
+-- When the migrations table is absent, the key is omitted.
+---@param source table<string, integer>|nil
+---@return table<string, integer>|nil
+local function copyMigrations(source)
+    if type(source) ~= "table" then
+        return nil
+    end
+    local migrations = {}
+    for key, level in pairs(source) do
+        migrations[key] = level
+    end
+    return migrations
+end
+
 ---@param graph LibNodeGraph.Graph
 ---@return LibNodeGraph.SerializedGraph
 function Serialize.Serialize(graph)
@@ -111,12 +126,8 @@ function Serialize.Serialize(graph)
         nodes = nodes,
         connections = connections,
     }
-    if type(graph.migrations) == "table" then
-        -- New map, same values. A fresh graph with no migrations table omits the key.
-        local migrations = {}
-        for key, level in pairs(graph.migrations) do
-            migrations[key] = level
-        end
+    local migrations = copyMigrations(graph.migrations)
+    if migrations ~= nil then
         result.migrations = migrations
     end
     return result
@@ -158,13 +169,8 @@ function Serialize.Deserialize(data, registry, opts)
     end
 
     local graph = Graph.new(registry)
-    if type(data.migrations) == "table" then
-        -- New map, same values. The saved table the caller still holds is not
-        -- the live graph's table.
-        local migrations = {}
-        for key, level in pairs(data.migrations) do
-            migrations[key] = level
-        end
+    local migrations = copyMigrations(data.migrations)
+    if migrations ~= nil then
         graph.migrations = migrations
     end
     local maxId = 0

@@ -32,10 +32,11 @@
 ---@field preload? fun(node: table)   # optional resource-preload hook (see Watchdog runtime)
 ---@field hidden? boolean             # when true, excluded from palette/category iteration (GetNodeTypesByCategory)
 
---- fn(graph, layout, context) -> boolean. false refuses. true succeeds.
---- Any other return asserts. The function reads and writes only its own
---- migrations key. LibNodeGraph does not interpret that integer.
----@alias LibNodeGraph.MigrateFn fun(graph: table, layout: table|nil, context: table|nil): boolean
+--- fn(data, layout, context) -> boolean|nil. false refuses. Any other return,
+--- including nil, is success. The plugin's migrate function reads and writes
+--- only its own key in the migrations table. It may still change the saved
+--- graph and the layout in place. LibNodeGraph does not interpret that integer.
+---@alias LibNodeGraph.MigrateFn fun(data: LibNodeGraph.SerializedGraph, layout: table|nil, context: table|nil): boolean|nil
 
 ---@class LibNodeGraph.Registry
 ---@field nodeTypes table<string, table>  # registered Node Types, keyed by their string key
@@ -238,10 +239,10 @@ end
 ---Runs registered functions in order against the saved table.
 ---Returns false on the first refusal. Does not roll back earlier edits.
 ---Does not build a Graph.
----@param data table
+---@param data LibNodeGraph.SerializedGraph
 ---@param layout table|nil
 ---@param context table|nil
----@return boolean accepted
+---@return boolean|nil accepted
 function Registry:Migrate(data, layout, context)
     for _, fn in ipairs(self.migrateFns) do
         local accepted = fn(data, layout, context)
@@ -250,8 +251,6 @@ function Registry:Migrate(data, layout, context)
         if accepted == false then
             return false
         end
-        -- A missing return must not count as success.
-        assert(accepted == true, "migrate function must return true or false")
     end
     return true
 end

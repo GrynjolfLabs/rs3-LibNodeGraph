@@ -27,5 +27,6 @@ or injected by the consumer). Do not hard-wire the bundled codec into call sites
   type registry; most types need nothing.
 - A `version` field records the table shape. It is not a cursor for rewriting nodes.
   Each plugin keeps its own integer under `migrations`. The plugin's migrate function
-  reads and writes only that key, and it runs before a saved graph is built.
+  reads and writes only its own key in the migrations table. It may still change the
+  saved graph and the layout in place, and it runs before a saved graph is built.
   Deserialize does not branch on `version`.

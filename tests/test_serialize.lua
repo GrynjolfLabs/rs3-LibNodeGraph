@@ -480,25 +480,25 @@ end
 -- step is a gap. The function then stores current. A saved level above
 -- current refuses and does not write.
 local function registerCursor(registry, key, current, steps)
-    registry:RegisterMigrate(function(graph, layout, context)
+    registry:RegisterMigrate(function(data, layout, context)
         local saved = 0
-        if type(graph.migrations) == "table" and graph.migrations[key] ~= nil then
-            saved = graph.migrations[key]
+        if type(data.migrations) == "table" and data.migrations[key] ~= nil then
+            saved = data.migrations[key]
         end
         if saved > current then
             return false
         end
         if saved < current then
-            if type(graph.migrations) ~= "table" then
-                graph.migrations = {}
+            if type(data.migrations) ~= "table" then
+                data.migrations = {}
             end
             for n = saved + 1, current do
                 local step = steps and steps[n]
                 if step ~= nil then
-                    step(graph, layout, context)
+                    step(data, layout, context)
                 end
             end
-            graph.migrations[key] = current
+            data.migrations[key] = current
         end
         return true
     end)
@@ -521,8 +521,8 @@ end
 
 function TestSerialize:testSavedLevelEqualToCurrentLeavesTheGraphUnchanged()
     registerCursor(self.registry, "ExamplePlugin", 2, {
-        [2] = function(graph)
-            graph.nodes[1].controls.a = 99
+        [2] = function(data)
+            data.nodes[1].controls.a = 99
         end,
     })
     local data = {
@@ -542,11 +542,11 @@ end
 
 function TestSerialize:testSavedLevelBelowCurrentEndsAtCurrent()
     registerCursor(self.registry, "ExamplePlugin", 3, {
-        [2] = function(graph)
-            graph.nodes[1].controls.a = 2
+        [2] = function(data)
+            data.nodes[1].controls.a = 2
         end,
-        [3] = function(graph)
-            graph.nodes[1].controls.b = 3
+        [3] = function(data)
+            data.nodes[1].controls.b = 3
         end,
     })
     local data = {
@@ -566,11 +566,11 @@ end
 
 function TestSerialize:testGapNumberIsSkippedAndLevelBecomesCurrent()
     registerCursor(self.registry, "ExamplePlugin", 3, {
-        [1] = function(graph)
-            graph.nodes[1].name = "one"
+        [1] = function(data)
+            data.nodes[1].name = "one"
         end,
-        [3] = function(graph)
-            graph.nodes[1].name = graph.nodes[1].name .. "-three"
+        [3] = function(data)
+            data.nodes[1].name = data.nodes[1].name .. "-three"
         end,
     })
     local data = {
@@ -589,8 +589,8 @@ end
 
 function TestSerialize:testMissingPluginKeyIsLevelZero()
     registerCursor(self.registry, "ExamplePlugin", 1, {
-        [1] = function(graph)
-            graph.nodes[1].controls.a = 4
+        [1] = function(data)
+            data.nodes[1].controls.a = 4
         end,
     })
     local data = {
@@ -628,8 +628,8 @@ end
 function TestSerialize:testMigrateSeesAControlWhosePinIsGone()
     -- fixture.add's Pins are a and b. AddNode keeps a Control only when its name
     -- is a current data input, so `retired` is already gone once a Node exists.
-    self.registry:RegisterMigrate(function(graph)
-        local controls = graph.nodes[1].controls
+    self.registry:RegisterMigrate(function(data)
+        local controls = data.nodes[1].controls
         if controls.retired ~= nil then
             controls.a = controls.retired
         end
@@ -648,8 +648,8 @@ end
 
 function TestSerialize:testSavedLevelAboveCurrentBuildsNoGraph()
     registerCursor(self.registry, "ExamplePlugin", 2, {
-        [2] = function(graph)
-            graph.nodes[1].controls.a = 99
+        [2] = function(data)
+            data.nodes[1].controls.a = 99
         end,
     })
     local data = {
@@ -667,17 +667,17 @@ function TestSerialize:testSavedLevelAboveCurrentBuildsNoGraph()
 end
 
 function TestSerialize:testRefusalKeepsAnEarlierFunctionsEdit()
-    self.registry:RegisterMigrate(function(graph)
-        graph.migrations = { PluginA = 1 }
-        graph.nodes[1].controls.a = 8
+    self.registry:RegisterMigrate(function(data)
+        data.migrations = { PluginA = 1 }
+        data.nodes[1].controls.a = 8
         return true
     end)
     self.registry:RegisterMigrate(function()
         return false
     end)
-    self.registry:RegisterMigrate(function(graph)
-        graph.nodes[1].controls.b = 7
-        graph.migrations.PluginB = 1
+    self.registry:RegisterMigrate(function(data)
+        data.nodes[1].controls.b = 7
+        data.migrations.PluginB = 1
         return true
     end)
     local data = {
@@ -697,10 +697,10 @@ end
 
 function TestSerialize:testLayoutIsPassedThroughAndReturned()
     local layout = { [1] = { x = 0, y = 0 } }
-    self.registry:RegisterMigrate(function(graph, gotLayout)
+    self.registry:RegisterMigrate(function(data, gotLayout)
         gotLayout[1].x = 40
         gotLayout.seen = true
-        graph.migrations = { ExamplePlugin = 1 }
+        data.migrations = { ExamplePlugin = 1 }
         return true
     end)
     local data = {
@@ -718,11 +718,11 @@ function TestSerialize:testLayoutIsPassedThroughAndReturned()
 end
 
 function TestSerialize:testOmittedLayoutArrivesEmpty()
-    self.registry:RegisterMigrate(function(graph, gotLayout)
+    self.registry:RegisterMigrate(function(data, gotLayout)
         if gotLayout == nil then
-            graph.migrations = { ExamplePlugin = 1 }
+            data.migrations = { ExamplePlugin = 1 }
         else
-            graph.migrations = { ExamplePlugin = 2 }
+            data.migrations = { ExamplePlugin = 2 }
         end
         return true
     end)
@@ -740,9 +740,9 @@ end
 
 function TestSerialize:testContextIsPassedThroughUnread()
     local context = { preset = "alpha", extra = 3 }
-    self.registry:RegisterMigrate(function(graph, _, gotContext)
-        graph.nodes[1].name = gotContext.preset
-        graph.migrations = { ExamplePlugin = gotContext.extra }
+    self.registry:RegisterMigrate(function(data, _, gotContext)
+        data.nodes[1].name = gotContext.preset
+        data.migrations = { ExamplePlugin = gotContext.extra }
         return true
     end)
     local data = {
@@ -822,40 +822,16 @@ function TestSerialize:testVersionIntegerIsUnchangedByTheWalkAndRoundTrips()
 end
 
 function TestSerialize:testTwoPluginsKeepSeparateKeysInRegistrationOrder()
-    self.registry:RegisterMigrate(function(graph)
-        local saved = 0
-        if type(graph.migrations) == "table" and graph.migrations.PluginA ~= nil then
-            saved = graph.migrations.PluginA
-        end
-        if saved > 1 then
-            return false
-        end
-        if saved < 1 then
-            if type(graph.migrations) ~= "table" then
-                graph.migrations = {}
-            end
-            graph.nodes[1].controls.a = 1
-            graph.migrations.PluginA = 1
-        end
-        return true
-    end)
-    self.registry:RegisterMigrate(function(graph)
-        local saved = 0
-        if type(graph.migrations) == "table" and graph.migrations.PluginB ~= nil then
-            saved = graph.migrations.PluginB
-        end
-        if saved > 1 then
-            return false
-        end
-        if saved < 1 then
-            if type(graph.migrations) ~= "table" then
-                graph.migrations = {}
-            end
-            graph.nodes[1].controls.b = graph.nodes[1].controls.a
-            graph.migrations.PluginB = 1
-        end
-        return true
-    end)
+    registerCursor(self.registry, "PluginA", 1, {
+        [1] = function(data)
+            data.nodes[1].controls.a = 1
+        end,
+    })
+    registerCursor(self.registry, "PluginB", 1, {
+        [1] = function(data)
+            data.nodes[1].controls.b = data.nodes[1].controls.a
+        end,
+    })
     local data = {
         version = 1,
         nodes = { { id = 1, type = "fixture.add", controls = { a = 0, b = 0 } } },
@@ -871,21 +847,20 @@ function TestSerialize:testTwoPluginsKeepSeparateKeysInRegistrationOrder()
     luaunit.assertEquals(out.migrations.PluginB, 1)
 end
 
-function TestSerialize:testMigrateAssertsWhenTheFunctionReturnsNeitherTrueNorFalse()
+function TestSerialize:testNilReturnIsSuccess()
     self.registry:RegisterMigrate(function()
-        -- A missing return is not a refusal. The annotation says boolean, and this
-        -- return is the bad value the walk has to reject.
-        ---@diagnostic disable-next-line: return-type-mismatch
         return nil
     end)
     local data = {
         version = 1,
-        nodes = {},
+        nodes = { { id = 1, type = "fixture.trigger", controls = {} } },
         connections = {},
     }
-    luaunit.assertErrorMsgContains("true or false", function()
-        self.registry:Migrate(data, nil, nil)
-    end)
+
+    luaunit.assertEquals(self.registry:Migrate(data, nil, nil), true)
+
+    local graph = Serialize.Deserialize(data, self.registry)
+    luaunit.assertNotIsNil(graph)
 end
 
 function TestSerialize:testSerializeOmitsMigrationsWhenAbsent()
@@ -899,8 +874,8 @@ end
 
 function TestSerialize:testMigrateWalkDoesNotBuildALiveGraph()
     registerCursor(self.registry, "ExamplePlugin", 1, {
-        [1] = function(graph)
-            graph.nodes[1].controls.a = 5
+        [1] = function(data)
+            data.nodes[1].controls.a = 5
         end,
     })
     local data = {
@@ -934,11 +909,11 @@ function TestSerialize:testMigrateErrorPropagates()
 end
 
 function TestSerialize:testOmittedContextArrivesEmpty()
-    self.registry:RegisterMigrate(function(graph, _, gotContext)
+    self.registry:RegisterMigrate(function(data, _, gotContext)
         if gotContext == nil then
-            graph.migrations = { ExamplePlugin = 1 }
+            data.migrations = { ExamplePlugin = 1 }
         else
-            graph.migrations = { ExamplePlugin = 2 }
+            data.migrations = { ExamplePlugin = 2 }
         end
         return true
     end)
@@ -956,9 +931,9 @@ end
 
 function TestSerialize:testImportJsonForwardsLayout()
     local layout = { [1] = { x = 0, y = 0 } }
-    self.registry:RegisterMigrate(function(graph, gotLayout)
+    self.registry:RegisterMigrate(function(data, gotLayout)
         gotLayout[1].x = 12
-        graph.migrations = { ExamplePlugin = 1 }
+        data.migrations = { ExamplePlugin = 1 }
         return true
     end)
     local text = '{"version":1,"nodes":[{"id":1,"type":"fixture.trigger","controls":{}}],"connections":[]}'
