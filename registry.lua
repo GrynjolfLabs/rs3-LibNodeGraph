@@ -32,10 +32,8 @@
 ---@field preload? fun(node: table)   # optional resource-preload hook (see Watchdog runtime)
 ---@field hidden? boolean             # when true, excluded from palette/category iteration (GetNodeTypesByCategory)
 
---- fn(data, layout, context) -> boolean|nil. false refuses. Any other return,
---- including nil, is success. The plugin's migrate function reads and writes
---- only its own key in the migrations table. It may still change the saved
---- graph and the layout in place. LibNodeGraph does not interpret that integer.
+--- false refuses. Any other return, including nil, succeeds.
+--- The function reads its own migrations integer. This registry does not.
 ---@alias LibNodeGraph.MigrateFn fun(data: LibNodeGraph.SerializedGraph, layout: table|nil, context: table|nil): boolean|nil
 
 ---@class LibNodeGraph.Registry
@@ -86,7 +84,7 @@ function Registry.new()
     local self = setmetatable({
         nodeTypes = {},
         dataTypes = {},
-        -- Array, not a map: a later RegisterMigrate appends, and Migrate runs that order.
+        -- Array, not a map, so a later RegisterMigrate appends.
         migrateFns = {},
     }, Registry)
     -- Register the placeholder type up front so any Registry can resolve `__unknown__`
@@ -229,26 +227,20 @@ function Registry:GetDataType(tag)
     return self.dataTypes[tag]
 end
 
----One function per call. A second call appends. Each plugin registers once.
----That limit is the caller's rule. Two plugins are two calls.
 ---@param fn LibNodeGraph.MigrateFn
 function Registry:RegisterMigrate(fn)
     self.migrateFns[#self.migrateFns + 1] = fn
 end
 
----Runs registered functions in order against the saved table.
----Returns false on the first refusal. Does not roll back earlier edits.
----Does not build a Graph.
+---Runs registered functions in order on the saved table. Does not build a Graph.
+---false stops the walk and leaves earlier edits in place. The caller discards that table.
 ---@param data LibNodeGraph.SerializedGraph
 ---@param layout table|nil
 ---@param context table|nil
----@return boolean|nil accepted
+---@return boolean
 function Registry:Migrate(data, layout, context)
     for _, fn in ipairs(self.migrateFns) do
-        local accepted = fn(data, layout, context)
-        -- First refusal stops the walk. Earlier edits stay on the in-memory table.
-        -- The caller discards that table by not saving it.
-        if accepted == false then
+        if fn(data, layout, context) == false then
             return false
         end
     end

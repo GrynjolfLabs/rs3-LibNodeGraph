@@ -474,11 +474,7 @@ end
 
 --- Registered migrate functions (issue #7) ----------------------------------------
 
--- The plugin owns its cursor. LibNodeGraph does not read the integer.
--- A missing migrations table or a missing key is level 0. Steps whose number
--- is greater than the saved level and at most current run. A number with no
--- step is a gap. The function then stores current. A saved level above
--- current refuses and does not write.
+-- Plugin-side cursor. The library does not read the integer.
 local function registerCursor(registry, key, current, steps)
     registry:RegisterMigrate(function(data, layout, context)
         local saved = 0

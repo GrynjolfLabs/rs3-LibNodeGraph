@@ -34,8 +34,8 @@ end
 ---@field toPin string
 
 ---@class LibNodeGraph.SerializedGraph
----@field version integer                 # table-shape integer. Plugin cursors live in migrations, and Deserialize does not branch on this field.
----@field migrations table<string, integer>|nil  # per-plugin cursors; omitted when absent
+---@field version integer                 # table shape. Cursors live in migrations.
+---@field migrations table<string, integer>|nil  # per-plugin cursors
 ---@field nodes LibNodeGraph.SerializedNode[]
 ---@field connections LibNodeGraph.SerializedConnection[]
 
@@ -43,8 +43,7 @@ local Serialize = {}
 
 local CURRENT_VERSION = 1
 
--- A new map with the same values, so the caller's table and the live graph do not share it.
--- When the migrations table is absent, the key is omitted.
+-- New map, same values, so the caller's table and the live graph do not alias.
 ---@param source table<string, integer>|nil
 ---@return table<string, integer>|nil
 local function copyMigrations(source)
@@ -160,10 +159,7 @@ function Serialize.Deserialize(data, registry, opts)
         "Deserialize opts.onUnknown must be 'error', 'placeholder', or 'skip'")
     local lenient = onUnknown ~= "error"
 
-    -- AddNode keeps a Control only when its name is a current data input, so a
-    -- Control whose Pin is gone is already gone once a Node exists. Registered
-    -- functions have to see that Control on the saved node. A refusal builds
-    -- nothing. Edits already made to `data` are left in place.
+    -- AddNode drops a Control whose Pin is gone, so this has to run first.
     if registry:Migrate(data, opts.layout, opts.context) == false then
         return nil
     end
