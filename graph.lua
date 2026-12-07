@@ -30,6 +30,7 @@
 ---@field nextNodeId integer              # id handed to the next AddNode
 ---@field nextConnectionId integer        # id handed to the next Connect
 ---@field lastTrace table                 # exec path of the most recent Fire, for debugging
+---@field migrations table<string, integer>|nil  # per-plugin cursors from the saved graph; absent when that table had none
 local Graph = {}
 Graph.__index = Graph
 

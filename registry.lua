@@ -32,9 +32,15 @@
 ---@field preload? fun(node: table)   # optional resource-preload hook (see Watchdog runtime)
 ---@field hidden? boolean             # when true, excluded from palette/category iteration (GetNodeTypesByCategory)
 
+--- fn(graph, layout, context) -> boolean. false refuses. true succeeds.
+--- Any other return asserts. The function reads and writes only its own
+--- migrations key. LibNodeGraph does not interpret that integer.
+---@alias LibNodeGraph.MigrateFn fun(graph: table, layout: table|nil, context: table|nil): boolean
+
 ---@class LibNodeGraph.Registry
 ---@field nodeTypes table<string, table>  # registered Node Types, keyed by their string key
 ---@field dataTypes table<string, table>  # optional Data Pin Type Tag metadata, keyed by tag
+---@field migrateFns LibNodeGraph.MigrateFn[]  # registration order is run order
 local Registry = {}
 Registry.__index = Registry
 
@@ -79,6 +85,8 @@ function Registry.new()
     local self = setmetatable({
         nodeTypes = {},
         dataTypes = {},
+        -- Array, not a map: a later RegisterMigrate appends, and Migrate runs that order.
+        migrateFns = {},
     }, Registry)
     -- Register the placeholder type up front so any Registry can resolve `__unknown__`
     -- during a lenient Deserialize without the consumer opting in. Inserted directly
@@ -218,6 +226,34 @@ function Registry:GetDataType(tag)
         return nil
     end
     return self.dataTypes[tag]
+end
+
+---One function per call. A second call appends. Each plugin registers once.
+---That limit is the caller's rule. Two plugins are two calls.
+---@param fn LibNodeGraph.MigrateFn
+function Registry:RegisterMigrate(fn)
+    self.migrateFns[#self.migrateFns + 1] = fn
+end
+
+---Runs registered functions in order against the saved table.
+---Returns false on the first refusal. Does not roll back earlier edits.
+---Does not build a Graph.
+---@param data table
+---@param layout table|nil
+---@param context table|nil
+---@return boolean accepted
+function Registry:Migrate(data, layout, context)
+    for _, fn in ipairs(self.migrateFns) do
+        local accepted = fn(data, layout, context)
+        -- First refusal stops the walk. Earlier edits stay on the in-memory table.
+        -- The caller discards that table by not saving it.
+        if accepted == false then
+            return false
+        end
+        -- A missing return must not count as success.
+        assert(accepted == true, "migrate function must return true or false")
+    end
+    return true
 end
 
 return Registry

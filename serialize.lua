@@ -34,7 +34,8 @@ end
 ---@field toPin string
 
 ---@class LibNodeGraph.SerializedGraph
----@field version integer                 # schema version, for future migrations
+---@field version integer                 # table-shape integer. Plugin cursors live in migrations, and Deserialize does not branch on this field.
+---@field migrations table<string, integer>|nil  # per-plugin cursors; omitted when absent
 ---@field nodes LibNodeGraph.SerializedNode[]
 ---@field connections LibNodeGraph.SerializedConnection[]
 
@@ -105,11 +106,20 @@ function Serialize.Serialize(graph)
         return a.fromPin < b.fromPin
     end)
 
-    return {
+    local result = {
         version = CURRENT_VERSION,
         nodes = nodes,
         connections = connections,
     }
+    if type(graph.migrations) == "table" then
+        -- New map, same values. A fresh graph with no migrations table omits the key.
+        local migrations = {}
+        for key, level in pairs(graph.migrations) do
+            migrations[key] = level
+        end
+        result.migrations = migrations
+    end
+    return result
 end
 
 ---How a Deserialize handles a node whose `type` is not registered:
@@ -124,11 +134,13 @@ end
 
 ---@class LibNodeGraph.DeserializeOpts
 ---@field onUnknown? LibNodeGraph.OnUnknown  # default "error"
+---@field layout? table                      # consumer positions; passed through, not read
+---@field context? table                     # caller data; passed through, not read
 
 ---@param data LibNodeGraph.SerializedGraph
 ---@param registry LibNodeGraph.Registry
 ---@param opts LibNodeGraph.DeserializeOpts|nil
----@return LibNodeGraph.Graph
+---@return LibNodeGraph.Graph|nil
 function Serialize.Deserialize(data, registry, opts)
     assert(type(data) == "table", "Deserialize requires a table")
     opts = opts or {}
@@ -137,7 +149,24 @@ function Serialize.Deserialize(data, registry, opts)
         "Deserialize opts.onUnknown must be 'error', 'placeholder', or 'skip'")
     local lenient = onUnknown ~= "error"
 
+    -- AddNode keeps a Control only when its name is a current data input, so a
+    -- Control whose Pin is gone is already gone once a Node exists. Registered
+    -- functions have to see that Control on the saved node. A refusal builds
+    -- nothing. Edits already made to `data` are left in place.
+    if registry:Migrate(data, opts.layout, opts.context) == false then
+        return nil
+    end
+
     local graph = Graph.new(registry)
+    if type(data.migrations) == "table" then
+        -- New map, same values. The saved table the caller still holds is not
+        -- the live graph's table.
+        local migrations = {}
+        for key, level in pairs(data.migrations) do
+            migrations[key] = level
+        end
+        graph.migrations = migrations
+    end
     local maxId = 0
 
     for _, nodeData in ipairs(data.nodes or {}) do

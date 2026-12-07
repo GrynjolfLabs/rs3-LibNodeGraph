@@ -25,5 +25,7 @@ or injected by the consumer). Do not hard-wire the bundled codec into call sites
 - Control values must be JSON-safe (primitives, arrays, string-keyed tables — a coord `{x, y}`
   qualifies). Exotic value types supply an optional per-Type-Tag `encode`/`decode` hook via the
   type registry; most types need nothing.
-- A `version` field is included so graphs shared from an older library version can be migrated
-  on import — more important for shared files than for local saves.
+- A `version` field records the table shape. It is not a cursor for rewriting nodes.
+  Each plugin keeps its own integer under `migrations`. The plugin's migrate function
+  reads and writes only that key, and it runs before a saved graph is built.
+  Deserialize does not branch on `version`.
