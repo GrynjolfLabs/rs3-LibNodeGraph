@@ -34,7 +34,7 @@
 
 --- false refuses. Any other return, including nil, succeeds.
 --- The function reads its own migrations integer. This registry does not.
----@alias LibNodeGraph.MigrateFn fun(data: LibNodeGraph.SerializedGraph, layout: table|nil, context: table|nil): boolean|nil
+---@alias LibNodeGraph.MigrateFn fun(data: LibNodeGraph.SerializedGraph, context: table|nil): boolean|nil
 
 ---@class LibNodeGraph.Registry
 ---@field nodeTypes table<string, table>  # registered Node Types, keyed by their string key
@@ -232,15 +232,44 @@ function Registry:RegisterMigrate(fn)
     self.migrateFns[#self.migrateFns + 1] = fn
 end
 
+-- Nested tables are copied so an in-place edit cannot reach the snapshot.
+local function copyValue(value)
+    if type(value) ~= "table" then
+        return value
+    end
+    local copy = {}
+    for key, child in pairs(value) do
+        copy[key] = copyValue(child)
+    end
+    return copy
+end
+
+-- The caller's table identity stays.
+local function restoreTable(live, snapshot)
+    for key in pairs(live) do
+        live[key] = nil
+    end
+    for key, value in pairs(snapshot) do
+        live[key] = value
+    end
+end
+
 ---Runs registered functions in order on the saved table. Does not build a Graph.
----false stops the walk and leaves earlier edits in place. The caller discards that table.
+---The saved table is copied before the first function. false puts it back and
+---stops the walk, so an earlier function's edits do not remain.
 ---@param data LibNodeGraph.SerializedGraph
----@param layout table|nil
 ---@param context table|nil
----@return boolean
-function Registry:Migrate(data, layout, context)
+---@return boolean accepted
+function Registry:Migrate(data, context)
+    local dataSnapshot = nil
+    if #self.migrateFns > 0 and type(data) == "table" then
+        dataSnapshot = copyValue(data)
+    end
     for _, fn in ipairs(self.migrateFns) do
-        if fn(data, layout, context) == false then
+        if fn(data, context) == false then
+            if dataSnapshot ~= nil then
+                restoreTable(data, dataSnapshot)
+            end
             return false
         end
     end

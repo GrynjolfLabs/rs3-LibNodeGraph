@@ -57,6 +57,38 @@ local function copyMigrations(source)
     return migrations
 end
 
+-- Deep copy. Migrate mutates the saved table in place.
+local function copyData(value)
+    if type(value) ~= "table" then
+        return value
+    end
+    local copy = {}
+    for key, child in pairs(value) do
+        copy[key] = copyData(child)
+    end
+    return copy
+end
+
+local function dataEquals(a, b)
+    if type(a) ~= type(b) then
+        return false
+    end
+    if type(a) ~= "table" then
+        return a == b
+    end
+    for key, child in pairs(a) do
+        if not dataEquals(child, b[key]) then
+            return false
+        end
+    end
+    for key in pairs(b) do
+        if a[key] == nil then
+            return false
+        end
+    end
+    return true
+end
+
 ---@param graph LibNodeGraph.Graph
 ---@return LibNodeGraph.SerializedGraph
 function Serialize.Serialize(graph)
@@ -144,13 +176,13 @@ end
 
 ---@class LibNodeGraph.DeserializeOpts
 ---@field onUnknown? LibNodeGraph.OnUnknown  # default "error"
----@field layout? table                      # consumer positions; passed through, not read
 ---@field context? table                     # caller data; passed through, not read
 
 ---@param data LibNodeGraph.SerializedGraph
 ---@param registry LibNodeGraph.Registry
 ---@param opts LibNodeGraph.DeserializeOpts|nil
----@return LibNodeGraph.Graph|nil
+---@return LibNodeGraph.Graph|nil graph
+---@return boolean changed
 function Serialize.Deserialize(data, registry, opts)
     assert(type(data) == "table", "Deserialize requires a table")
     opts = opts or {}
@@ -160,9 +192,11 @@ function Serialize.Deserialize(data, registry, opts)
     local lenient = onUnknown ~= "error"
 
     -- AddNode drops a Control whose Pin is gone, so this has to run first.
-    if registry:Migrate(data, opts.layout, opts.context) == false then
-        return nil
+    local before = copyData(data)
+    if registry:Migrate(data, opts.context) == false then
+        return nil, false
     end
+    local changed = not dataEquals(before, data)
 
     local graph = Graph.new(registry)
     local migrations = copyMigrations(data.migrations)
@@ -270,7 +304,7 @@ function Serialize.Deserialize(data, registry, opts)
         end
     end
 
-    return graph
+    return graph, changed
 end
 
 function Serialize.ExportJSON(graph, codec)
